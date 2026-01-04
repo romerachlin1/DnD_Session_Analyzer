@@ -1,0 +1,98 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: dnd-rabbitmq
+    ports: ["5672:5672", "15672:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmqctl", "status"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  minio:
+    image: minio/minio
+    container_name: dnd-minio
+    command: server /data --console-address ":9001"
+    ports: ["9000:9000", "9001:9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+
+  postgres:
+    image: postgres:15
+    container_name: dnd-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: dnd_db
+    ports: ["5432:5432"]
+
+  redis:
+    image: redis:alpine
+    container_name: dnd-redis
+    ports: ["6379:6379"]
+
+  datadog:
+    image: gcr.io/datadoghq/agent:7
+    container_name: dnd-datadog
+    environment:
+      - DD_API_KEY=${DD_API_KEY}
+      - DD_SITE=${DD_SITE}
+      - DD_LOGS_ENABLED=true
+      - DD_LOGS_CONFIG_CONTAINER_COLLECT_ALL=true
+      - DD_PROCESS_AGENT_ENABLED=true
+      - DD_DOGSTATSD_NON_LOCAL_TRAFFIC=true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /proc/:/host/proc/:ro
+      - /sys/fs/cgroup/:/host/sys/fs/cgroup:ro
+
+  
+  upload-service:
+    build: .
+    container_name: dnd-upload
+    command: uvicorn services.upload_service:create_app --host 0.0.0.0 --port 8000 --factory
+    ports: ["8000:8000"]
+    depends_on: [rabbitmq, minio]
+    labels:
+      com.datadoghq.ad.logs: '[{"source": "python", "service": "upload-service"}]'
+
+  converter-service:
+    build: .
+    container_name: dnd-converter
+    command: python services/converter_service.py
+    depends_on: [rabbitmq, minio]
+    labels:
+      com.datadoghq.ad.logs: '[{"source": "python", "service": "converter-service"}]'
+
+  transcription-service:
+    build: .
+    container_name: dnd-transcription
+    command: python services/transcription_service.py
+    depends_on: [rabbitmq]
+    environment:
+      - ASSEMBLYAI_KEY=${ASSEMBLYAI_KEY}
+    labels:
+      com.datadoghq.ad.logs: '[{"source": "python", "service": "transcription-service"}]'
+
+  analysis-service:
+    build: .
+    container_name: dnd-analysis
+    command: python services/analysis_service.py
+    depends_on: [rabbitmq, redis, postgres]
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - POSTGRES_DB=dnd_db
+    labels:
+      com.datadoghq.ad.logs: '[{"source": "python", "service": "analysis-service"}]'
+
+  reporting-service:
+    build: .
+    container_name: dnd-reporting
+    command: uvicorn services.reporting_service:create_app --host 0.0.0.0 --port 8001 --factory
+    ports: ["8001:8001"]
+    depends_on: [postgres]
+    environment:
+      - POSTGRES_DB=dnd_db
+    labels:
+      com.datadoghq.ad.logs: '[{"source": "python", "service": "reporting-service"}]'

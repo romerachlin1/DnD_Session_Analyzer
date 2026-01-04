@@ -1,0 +1,14 @@
+minio
+pika
+uvicorn
+fastapi
+moviepy<2.0
+assemblyai
+sqlalchemy
+openai
+redis
+python-multipart
+requests
+python-json-logger
+psycopg2-binary
+requests
